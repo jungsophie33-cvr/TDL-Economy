@@ -25,7 +25,18 @@
      notifs_etat/{uid} : une annonce disparue n'a plus d'état utile, le
      garder gonflait chaque membre de deux octets-clés à jamais.
      Les 50 dernières restent consultables en mémo côté réception
-     (sos-notiffi v2-2 lit le même plafond). */
+     (sos-notiffi v2-2 lit le même plafond).
+
+   [MAJ v4-1] NOUVELLE CATÉGORIE ABSENCES (types 240/241).
+     240 : rappel au membre dont l'absence déclarée se termine aujourd'hui
+           ou demain.
+     241 : rappel au staff (l'émetteur staff ne le reçoit pas, résolu de
+           toute façon comme les autres notifs staff).
+     Émis par window.RC.rappelerExpirations (recensement-absence v2-5),
+     déclenché au passage d'un staff sur le sujet du recensement ou le
+     panneau des absences. Verrou uneFois par date de fin : une prolongation
+     réarme le rappel pour la nouvelle échéance. Classe CSS tdl_absence —
+     à styler dans CSS-notiffi-tdl.css si une couleur dédiée est voulue. */
 (function () {
 "use strict";
 
@@ -61,14 +72,15 @@ var U = {
   CARREFOUR: "/t107-le-tableau-du-carrefour",   
   SECRETS:  "/t108-le-tableau-des-secrets",         
   COURIER:  "/t102-the-houma-courier",
-  EVENTS:   "/t116-les-evenements-de-tdl"    
+  EVENTS:   "/t116-les-evenements-de-tdl",
+  ABSENCES: "/t68-"    /* [v5] topic des absences — l'ID suffit, FA redirige */
 };
 
 /* classes CSS de module (couleur) — voir CSS-notiffi-tdl.css */
 var C = { BOUT:"tdl_boutique", MIS:"tdl_mission", MAIN:"tdl_main",
           FAV:"tdl_faveur", ENQ:"tdl_enquete", CAL:"tdl_calendrier",
           FLOT:"tdl_flottille", CARR: "tdl_carrefour", COUR:"tdl_courier",
-          SORC:"tdl_sorcieres", EV:"tdl_event" };
+          SORC:"tdl_sorcieres", EV:"tdl_event", ABS:"tdl_absence" };
 
 /* ===================== REGISTRE =====================
    n  = classe CSS de module · ic = icône Flaticon (préfixe fi-sr- ajouté au
@@ -225,7 +237,11 @@ var NOTIFS = {
   234:{n:C.EV, ic:"bell-ring",     url:U.EVENTS, txt:function(d){return "&laquo;&nbsp;"+esc(d.titre)+"&nbsp;&raquo; vient d'ouvrir. Vous aviez demandé à être prévenu·e.";}},
   235:{n:C.EV, ic:"flag-alt",      url:U.EVENTS, txt:function(d){return "&laquo;&nbsp;"+esc(d.titre)+"&nbsp;&raquo; est terminé. Votre participation a été confirmée.";}},
   236:{n:C.EV, ic:"link-alt",      url:U.EVENTS, txt:function(d){return esc(d.pseudo)+" joint un sujet à &laquo;&nbsp;"+esc(d.titre)+"&nbsp;&raquo;.";}},
-  237:{n:C.EV, ic:"calendar-star", url:U.EVENTS, txt:function(d){return "Votre événement &laquo;&nbsp;"+esc(d.titre)+"&nbsp;&raquo; est créé. Complétez sa fiche, puis ouvrez-la quand votre sujet sera prêt.";}}
+  237:{n:C.EV, ic:"calendar-star", url:U.EVENTS, txt:function(d){return "Votre événement &laquo;&nbsp;"+esc(d.titre)+"&nbsp;&raquo; est créé. Complétez sa fiche, puis ouvrez-la quand votre sujet sera prêt.";}},
+
+  /* --- Absences (rappel d'expiration, veille + jour J) — émis par RC.rappelerExpirations --- */
+  240:{n:C.ABS, ic:"hourglass-end", url:U.ABSENCES, txt:function(d){return "Ton absence déclarée se termine le "+esc(d.fin)+". Prolonge-la ou déclare ton retour sur le panneau des absences.";}},
+  241:{n:C.ABS, ic:"hourglass-end", url:U.ABSENCES, txt:function(d){return "L'absence de "+esc(d.pseudo)+" se termine le "+esc(d.fin)+".";}}
 };
 
 /* préfixes de titre → type de notification */
