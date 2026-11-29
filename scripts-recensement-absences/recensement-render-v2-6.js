@@ -35,6 +35,11 @@
  *   EVENTS   — snapshot du 25, liste finale du 1er
  *   AFFICHAGE — orchestration principale
  *   INIT     — window.RC.initRender
+ *
+ * [MAJ v2-6] estStaff() lit désormais EcoCore.ADMIN_USERS (source unique,
+ *   STAFF_USERS en repli), et afficherRecensement déclenche le rappel
+ *   d'expiration (window.RC.rappelerExpirations, défini dans
+ *   recensement-absence) quand un staff visite le sujet du recensement.
  */
 
 (function () {
@@ -55,7 +60,11 @@
   /* === UTILS === */
 
   function estStaff() {
-    return CFG().STAFF_USERS.includes(window.EcoCore?.getPseudo?.() || "");
+    const pseudo = window.EcoCore?.getPseudo?.() || "";
+    const liste = (window.EcoCore?.ADMIN_USERS && window.EcoCore.ADMIN_USERS.length)
+      ? window.EcoCore.ADMIN_USERS
+      : (CFG().STAFF_USERS || []);
+    return liste.includes(pseudo);
   }
 
   function moisLabel(date) {
@@ -290,6 +299,15 @@ La liste définitive des comptes disparus sera publiée le 1er du mois prochain.
     const now     = new Date();
     const moisKey = window.RC.Calcul.cleMois(now);
     const snp     = rec.recensement?.[moisKey];
+
+    // [v2-6] Rappel d'expiration (fin = aujourd'hui ou demain) : un staff visite le sujet du
+    // recensement → notifs 240 (membre) + 241 (staff). Le membre ne peut pas
+    // écrire dans les notifs des autres (règles RTDB) : le déclencheur est
+    // forcément un passage staff. Verrou uneFois par date de fin.
+    if (estStaff() && typeof window.RC.rappelerExpirations === "function") {
+      try { window.RC.rappelerExpirations(rec.absences); }
+      catch (e) { if (window.console) console.warn("[recensement] rappel", e); }
+    }
 
     zone.innerHTML = "";
 
