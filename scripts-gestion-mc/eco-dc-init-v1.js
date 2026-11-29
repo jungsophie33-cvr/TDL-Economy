@@ -1,7 +1,7 @@
 /*
  * eco-dc-init.js — Point d'entrée du système multi-compte · TDL
  *
- * CE QUE CE FICHIER FAIT : détecte la page courante (sujet DC ou bottin),
+ * UTILITE DE CE FICHIER : détecte la page courante (sujet DC ou bottin),
  * et initialise les modules correspondants.
  * CE QU'IL NE FAIT PAS : aucune logique métier.
  *
@@ -51,7 +51,7 @@
   /* === ATTENTE ECOCORE === */
 
   const attente = setInterval(() => {
-    const ecoCorePreet = window.EcoCore?.readBin && window.EcoCore?.getPseudo;
+    const ecoCorePreet = window.EcoCore?.firebaseGet && window.EcoCore?.getPseudo;
     const dcPret       = window.DC?.initMembre   && window.DC?.initStaff && window.DC?.initBottin;
     if (ecoCorePreet && dcPret) {
       clearInterval(attente);
