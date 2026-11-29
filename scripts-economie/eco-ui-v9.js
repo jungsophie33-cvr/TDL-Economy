@@ -1,43 +1,42 @@
-// === ECONOMIE V2 – UI ===
-// Auteur : Claude x THE DROWNED LANDS
-// La section admin (selects, boutons, transferts, réinitialisations) a été
-// extraite vers eco-admin-modal.js qui gère le panneau admin de façon autonome.
+// === SOS ECONOMIE – UI v9 ===
+// Auteur : THE DROWNED LANDS
 //
-// [MAJ 2026-06]
-//   1. Affichage du solde : résolution du membre par UID (lien profil /u{id})
-//      plutôt que par le pseudo gratté — le <strong> du pseudo n'existe que si
-//      un groupe est attribué, ce qui privait les nouveaux inscrits d'affichage.
-//   2. Groupe-communauté : plus de devinette à l'inscription (group: null).
-//      Le groupe est posé à la validation de fiche, puis MAINTENU automatiquement
-//      par detecterGroupeFA() qui lit la classe group-N de FA sur le pseudo du
-//      membre courant et la mappe via window.EcoCore.GROUPES_FA.
+// RÔLE : affichage (solde du menu, champs dollars des posts et profils,
+// cagnottes), inscription et renommage des membres, maintien du groupe-
+// communauté via la classe group-N de FA, dons vers la cagnotte, toast de
+// gain (showEcoGain, déménagé d'eco-core). Le panneau admin vit dans
+// eco-admin-modal.js. Textes et valeurs : eco-config-v1.js. Styles :
+// CSS-economie-v1.css.
 //
-// [MAJ v2] SIX LECTURES CIBLÉES AU LIEU DE LA RACINE.
-//   Ce fichier appelait safeReadBin() à six endroits — dont coreInit et
-//   updatePostDollars, qui tournent sur TOUTES les pages du forum. Chacun
-//   tirait ~190 ko pour en utiliser 3. C'était, après les notifications, le
-//   deuxième poste de consommation du forum.
-//   Chaque appel ne lit plus que les branches dont il a besoin ; le « record »
-//   partiel garde la forme attendue par le reste du fichier, donc rien d'autre
-//   ne change.
-//   Les écritures, elles, étaient déjà exemplaires : transactions atomiques et
-//   PATCH multi-chemins. Rien n'y est touché.
-console.log("[EcoV2] >>> eco-ui chargé");
+// HISTORIQUE CONDENSÉ :
+//   2026-06 résolution du membre par UID (lien /u{id}) plutôt que par le
+//          pseudo gratté (absent sans groupe attribué) ;
+//          groupe posé à la validation de fiche puis maintenu par
+//          detecterGroupeFA (classe group-N -> GROUPES_FA) ;
+//   v2     six lectures ciblées au lieu de la racine (~190 ko par appel) ;
+//   v9     config externalisée, showEcoGain déménagé d'eco-core et passé en
+//          classes CSS, préfixe [SOS], logs de routine retirés, textes des
+//          alertes/bandeaux centralisés.
 
 (function(){
 
   const {
     log, warn, err,
     getPseudo, getUserId, getMessagesCount,
-    insertAfter, createErrorBanner, showEcoGain,
+    insertAfter, createErrorBanner,
     MONNAIE_NAME, GROUPS, ADMIN_USERS, DEFAULT_DOLLARS
   } = window.EcoCore;
 
+  const CFG = window.EcoConfig;
+  const TXT = CFG.TEXTES.ui;
+  const PSEUDO_FONDATEUR = CFG.MEMBRE.PSEUDO_FONDATEUR;
+  const GROUPE_FONDATEUR = CFG.MEMBRE.GROUPE_FONDATEUR;
+
   const enc = s => encodeURIComponent(s);
 
-  /* [MAJ v2] Lit les seules branches demandées et rend un « record » partiel,
-     de la même forme que celui que renvoyait safeReadBin(). Les fonctions en
-     aval continuent d'écrire record.membres, record.uid_index, etc. */
+  // Lit les seules branches demandées et rend un « record » partiel, de la
+  // même forme que celui que renvoyait safeReadBin(). Les fonctions en aval
+  // continuent d'écrire record.membres, record.uid_index, etc.
   async function lireEco(branches){
     const vals = await Promise.all(branches.map(b => window.EcoCore.firebaseGet(b)));
     const rec = {};
@@ -45,10 +44,25 @@ console.log("[EcoV2] >>> eco-ui chargé");
     return rec;
   }
 
+  // ---------- TOAST DE GAIN ----------
+  // [v9] Déménagé d'eco-core ; styles dans CSS-economie-v1.css (.eco-toast-gain).
+  function showEcoGain(gain){
+    if(!gain || gain <= 0) return;
+    const t = CFG.TEXTES;
+    const n = document.createElement("div");
+    n.className = "eco-toast-gain";
+    n.textContent = t.toastGain
+      .replace("{montant}", gain)
+      .replace("{monnaie}", MONNAIE_NAME);
+    document.body.appendChild(n);
+    setTimeout(()=>{ n.classList.add("eco-on"); }, t.toastDurees.apparition);
+    setTimeout(()=>{ n.classList.remove("eco-on"); setTimeout(()=>n.remove(), t.toastDurees.fondu); }, t.toastDurees.affichage);
+  }
+
   // ---------- RÉSOLUTION MEMBRE PAR UID ----------
-  // [MAJ] Le lien profil /u{id} existe dans le mini-profil avec OU SANS groupe ;
-  // le <strong> du pseudo, lui, n'apparaît qu'une fois un groupe attribué. On
-  // résout donc d'abord par UID (robuste), avec repli sur le nom gratté.
+  // Le lien profil /u{id} existe dans le mini-profil avec OU SANS groupe ; le
+  // <strong> du pseudo, lui, n'apparaît qu'une fois un groupe attribué. On
+  // résout d'abord par UID (robuste), avec repli sur le nom gratté.
   // Retourne { pseudo, membre } ou null.
   function resoudreMembre(post, record){
     if(!post || !record) return null;
@@ -67,7 +81,7 @@ console.log("[EcoV2] >>> eco-ui chargé");
       }
     }
 
-    // 2) Repli : nom gratté (strong si groupe, sinon premier lien-nom ≠ "@")
+    // 2) Repli : nom gratté (strong si groupe, sinon premier lien-nom != "@")
     let nom = null;
     const strongEl = zone.querySelector("strong");
     if(strongEl) nom = strongEl.textContent.trim();
@@ -81,17 +95,15 @@ console.log("[EcoV2] >>> eco-ui chargé");
   }
 
   // ---------- DÉTECTION DU GROUPE-COMMUNAUTÉ (classe group-N de FA) ----------
-  // [MAJ] FA n'écrit pas le nom du groupe en texte : seul un <span class="group-N …">
-  // enfant du lien profil /u{uid} le porte (et donne sa couleur au pseudo). On lit
-  // cette classe pour le MEMBRE COURANT sur la page en cours (mini-profils de ses
-  // posts, page /u, bloc "qui est en ligne"…), on la mappe via GROUPES_FA, et on
-  // met à jour Firebase UNIQUEMENT si elle diffère du groupe stocké.
+  // FA n'écrit pas le nom du groupe en texte : seul un <span class="group-N …">
+  // enfant du lien profil /u{uid} le porte. On lit cette classe pour le MEMBRE
+  // COURANT sur la page en cours, on la mappe via GROUPES_FA, et on met à jour
+  // Firebase UNIQUEMENT si elle diffère du groupe stocké.
   // Garde-fous :
-  //   1. aucune classe group-N trouvée → on ne touche à RIEN (jamais d'écrasement
-  //      vers null : une page sans mini-profil ne doit pas effacer un groupe valide) ;
-  //   2. ID hors de GROUPES_FA (staff, etc.) → ignoré (on n'invente pas).
-  // Détection opportuniste : elle ne tourne que là où le pseudo du membre apparaît.
-  // Pas de correction immédiate requise → pas de fetch /u{id} de secours.
+  //   1. aucune classe group-N trouvée -> on ne touche à RIEN (jamais
+  //      d'écrasement vers null : une page sans mini-profil ne doit pas
+  //      effacer un groupe valide) ;
+  //   2. ID hors de GROUPES_FA (staff, etc.) -> ignoré (on n'invente pas).
   async function detecterGroupeFA(uid, pseudo, record){
     if(!uid || !pseudo) return;
     const idTable = window.EcoCore.GROUPES_FA || {};
@@ -119,16 +131,21 @@ console.log("[EcoV2] >>> eco-ui chargé");
         "membres/" + enc(pseudo) + "/group", communaute
       );
       if(record.membres?.[pseudo]) record.membres[pseudo].group = communaute;
-      log(`[groupe] ${pseudo} : "${actuel ?? "(aucun)"}" → "${communaute}" (group-${idDetecte})`);
+      log(`[groupe] ${pseudo} : "${actuel ?? "(aucun)"}" -> "${communaute}" (group-${idDetecte})`);
     }catch(e){ warn("[groupe] écriture échouée", e); }
   }
 
+  // ---------- EXPORT ----------
+  // [v9] Posé AVANT le branchement invité : l'ancienne version sortait avant
+  // l'export, et eco-gain (qui déstructure window.EcoUI) plantait en TypeError
+  // sur chaque page vue par un invité.
+  window.EcoUI = { coreInit, updatePostDollars, showEcoGain };
+
   // ---------- VISITEUR ----------
   if(typeof _userdata==="undefined"||!_userdata||_userdata.user_id==-1||_userdata.username==="anonymous"){
-    console.log("[EcoV2] invité lecture seule");
     (async()=>{
       try{
-        /* [MAJ v2] trois branches (~3 ko) au lieu de la racine */
+        // trois branches (~3 ko) au lieu de la racine
         const record = await lireEco(["membres","uid_index","cagnottes"]);
         document.querySelectorAll(".sj-post-proftop,.post,.postprofile").forEach(post=>{
           const res = resoudreMembre(post, record);
@@ -140,15 +157,14 @@ console.log("[EcoV2] >>> eco-ui chargé");
           const el = document.getElementById(`eco-cag-${g.replace(/\s/g,"_")}`);
           if(el) el.textContent = v;
         });
-      }catch(e){ console.warn("[EcoV2] erreur affichage invité",e); }
+      }catch(e){ warn("affichage invité", e); }
     })();
     return;
   }
 
   // ---------- UPDATE DOLLARS DANS LES POSTS ----------
-  // [MAJ v2] deux branches (~2,9 ko). Cette fonction est appelée à chaque fin
-  // d'initialisation, après chaque gain et après chaque opération admin :
-  // c'était le plus gros contributeur du fichier.
+  // Deux branches (~2,9 ko). Appelée à chaque fin d'initialisation, après
+  // chaque gain et après chaque opération admin.
   async function updatePostDollars(){
     try{
       const record = await lireEco(["membres","uid_index"]);
@@ -159,30 +175,27 @@ console.log("[EcoV2] >>> eco-ui chargé");
         const val = post.querySelector(".field-dollars span:not(.label)");
         if(val) val.textContent = res.membre.dollars ?? 0;
       });
-      log("Màj champs dollars terminée");
     }catch(e){ err("updatePostDollars", e); }
   }
 
-// ---------- CORE INIT (écritures ciblées, plus aucun PUT racine) ----------
+  // ---------- CORE INIT (écritures ciblées, plus aucun PUT racine) ----------
   async function coreInit(){
-    log("Initialisation...");
     const menu = document.querySelector(window.EcoCore.MENU_SELECTOR);
     if(!menu){ warn("Menu non trouvé"); return; }
 
     const loading = document.createElement("div");
     loading.id = "eco-loading";
-    loading.style.cssText = "background:#fffbe6;padding:6px;text-align:center;border:1px solid #ffecb3;margin-top:6px;";
-    loading.textContent = "Initialisation économie…";
+    loading.textContent = TXT.chargement;
     insertAfter(menu, loading);
 
-    /* [MAJ v2] quatre branches (~3 ko) au lieu de la racine. doubles_comptes
-       n'est utile qu'au renommage, mais il est minuscule et le lire ici évite
-       une seconde requête dans ce cas. */
+    // Quatre branches (~3 ko) au lieu de la racine. doubles_comptes n'est
+    // utile qu'au renommage, mais il est minuscule et le lire ici évite une
+    // seconde requête dans ce cas.
     let record;
     try{ record = await lireEco(["membres","uid_index","cagnottes","doubles_comptes"]); }
     catch(e){
       err("lecture Firebase", e);
-      loading.replaceWith(createErrorBanner("Erreur : lecture Firebase impossible."));
+      loading.replaceWith(createErrorBanner(TXT.erreurLecture));
       return;
     }
 
@@ -199,15 +212,13 @@ console.log("[EcoV2] >>> eco-ui chargé");
             cur => (cur == null ? 0 : cur)   // ne crée que si absente
           )
         ));
-        console.log("[EcoV2] ✅ Cagnotte(s) initialisée(s) :", cagManquantes.join(", "));
-      }catch(e){ console.warn("[EcoV2] ⚠️ init cagnottes :", e); }
+      }catch(e){ warn("init cagnottes", e); }
     }
 
     const pseudo = getPseudo(), uid = getUserId();
 
     if(!pseudo || pseudo.toLowerCase() === "anonymous" || uid === -1){
-      loading.replaceWith(createErrorBanner("Les invités n'ont pas accès à l'économie."));
-      console.warn("[EcoV2] Ignoré : utilisateur invité (anonymous)");
+      loading.replaceWith(createErrorBanner(TXT.invitesRefuses));
       return;
     }
 
@@ -241,9 +252,9 @@ console.log("[EcoV2] >>> eco-ui chargé");
         updates["doubles_comptes/" + k] = (k === ancienPseudo) ? null : record.doubles_comptes[k];
       });
 
-     try{
+      try{
         await window.EcoCore.firebaseUpdate(updates);
-        log(`[uid-sync] Pseudo renommé : ${ancienPseudo} → ${pseudo}`);
+        log(`[uid-sync] Pseudo renommé : ${ancienPseudo} -> ${pseudo}`);
       }catch(e){
         err("[uid-sync] échec PATCH renommage — coreInit interrompu, réessai au prochain chargement", e);
         loading.remove();
@@ -252,9 +263,9 @@ console.log("[EcoV2] >>> eco-ui chargé");
     }
 
     // --- Création ou mise à jour du membre (ciblée) ---
-    // [MAJ] À la création, group = null (honnête : un non-validé n'a pas de
-    // communauté). Le groupe sera posé par fiche-staff à la validation, puis
-    // maintenu par detecterGroupeFA. Plus aucun fetchUserGroupFromProfile.
+    // À la création, group = null (un non-validé n'a pas de communauté). Le
+    // groupe sera posé par fiche-staff à la validation, puis maintenu par
+    // detecterGroupeFA.
     if(!record.membres[pseudo]){
       record.membres[pseudo] = {
         uid,
@@ -271,7 +282,7 @@ console.log("[EcoV2] >>> eco-ui chargé");
     } else {
       const m = record.membres[pseudo];
       const nb = getMessagesCount();
-      if (m.messages !== nb) {                         // [MAJ] n'écrire que si ça a changé
+      if (m.messages !== nb) {                         // n'écrire que si ça a changé
         m.messages = nb;
         await window.EcoCore.writeField("membres/" + enc(pseudo) + "/messages", nb).catch(()=>{});
       }
@@ -282,26 +293,22 @@ console.log("[EcoV2] >>> eco-ui chargé");
           ["uid_index/" + uid]: pseudo
         }).catch(()=>{});
       }
-      // [MAJ] Bloc de re-fetch du groupe SUPPRIMÉ : la détection group-N
-      // (detecterGroupeFA, plus bas) s'en charge de manière fiable.
     }
 
     // --- Détection / maintien du groupe-communauté via la classe group-N ---
-    // [MAJ] Skippée pour Mami Wata : son groupe est fixé par la règle métier
-    // ci-dessous (force-assign Providence), pas par FA.
-    if(pseudo !== "Mami Wata"){
+    // Skippée pour le compte fondateur : son groupe est fixé par la règle
+    // métier ci-dessous, pas par FA.
+    if(pseudo !== PSEUDO_FONDATEUR){
       await detecterGroupeFA(uid, pseudo, record);
     }
 
-    // --- Assignation forcée Mami Wata (ciblée) ---
-    if(pseudo === "Mami Wata" && record.membres[pseudo].group !== "Providence"){
-      record.membres[pseudo].group = "Providence";
-      console.log("[EcoV2] 🔮 Mami Wata assignée de force à la Providence.");
-      await window.EcoCore.writeField("membres/" + enc(pseudo) + "/group", "Providence").catch(()=>{});
+    // --- Assignation forcée du compte fondateur (ciblée) ---
+    if(pseudo === PSEUDO_FONDATEUR && record.membres[pseudo].group !== GROUPE_FONDATEUR){
+      record.membres[pseudo].group = GROUPE_FONDATEUR;
+      await window.EcoCore.writeField("membres/" + enc(pseudo) + "/group", GROUPE_FONDATEUR).catch(()=>{});
     }
 
-        // --- Affichage solde courant ---
-    // [MAJ] Lecture ciblée hors cache 
+    // --- Affichage solde courant (lecture ciblée hors cache) ---
     try{
       const sj = document.querySelector("#sj-dollars");
       if(sj){
@@ -339,26 +346,26 @@ console.log("[EcoV2] >>> eco-ui chargé");
     // --- Boutons barre membre (non-admin) ---
     try{
       document.getElementById("eco-btn-cag")?.addEventListener("click", async()=>{
-        /* [MAJ v2] une branche de 121 octets au lieu de la racine */
+        // une branche de 121 octets au lieu de la racine
         const cag = await window.EcoCore.firebaseGet("cagnottes");
-        alert("Cagnottes:\n" + JSON.stringify(cag || {}, null, 2));
+        alert(TXT.alerteCagnottes + "\n" + JSON.stringify(cag || {}, null, 2));
       });
       document.getElementById("eco-btn-shop")?.addEventListener("click", ()=>{
-        location.href = "https://thedrownedlands.forumactif.com/t89-la-boutique";
+        location.href = TXT.urlBoutique;
       });
 
       // --- DON vers la cagnotte du groupe (écritures ciblées, anti-collision) ---
       document.getElementById("eco-btn-don")?.addEventListener("click", async () => {
-        const montant = parseInt(prompt("Montant du don :", "0"));
-        if (isNaN(montant) || montant <= 0) return alert("Montant invalide.");
+        const montant = parseInt(prompt(TXT.don.promptMontant, "0"));
+        if (isNaN(montant) || montant <= 0) return alert(TXT.don.montantInvalide);
 
-        /* [MAJ v2] la seule feuille du membre, pas la racine */
+        // la seule feuille du membre, pas la racine
         const membre = await window.EcoCore.firebaseGet("membres/" + enc(pseudo));
         const grp = membre?.group;
-        if (!grp) return alert("Ton groupe est inconnu.");
+        if (!grp) return alert(TXT.don.groupeInconnu);
         const soldeAvant = membre.dollars || 0;
         const cagAvant   = (await window.EcoCore.firebaseGet("cagnottes/" + enc(grp))) || 0;
-        if (soldeAvant < montant) return alert("Fonds insuffisants !");
+        if (soldeAvant < montant) return alert(TXT.don.fondsInsuffisants);
 
         const P    = enc(pseudo);
         const Pgrp = enc(grp);
@@ -370,9 +377,9 @@ console.log("[EcoV2] >>> eco-ui chargé");
             cur => { const s = cur || 0; if (s < montant) throw new Error("FONDS_INSUFFISANTS"); return s - montant; }
           );
         } catch (e) {
-          if (e && e.message === "FONDS_INSUFFISANTS") return alert("Fonds insuffisants !");
-          console.error("[EcoV2][DON] échec débit", e);
-          return alert("Erreur lors du débit — don non effectué.");
+          if (e && e.message === "FONDS_INSUFFISANTS") return alert(TXT.don.fondsInsuffisants);
+          err("[DON] échec débit", e);
+          return alert(TXT.don.erreurDebit);
         }
 
         // 2) Crédit cagnotte + journal ; remboursement si échec
@@ -380,43 +387,36 @@ console.log("[EcoV2] >>> eco-ui chargé");
           await window.EcoCore.firebaseTransaction("cagnottes/" + Pgrp, cur => (cur || 0) + montant);
           await window.EcoCore.firebasePush("donations", { date: new Date().toISOString(), membre: pseudo, groupe: grp, montant });
         } catch (e) {
-          console.error("[EcoV2][DON] crédit échoué — remboursement", e);
+          err("[DON] crédit échoué — remboursement", e);
           await window.EcoCore.firebaseTransaction("membres/" + P + "/dollars", cur => (cur || 0) + montant).catch(()=>{});
-          return alert("Erreur : don annulé, ton solde est inchangé.");
+          return alert(TXT.don.annule);
         }
 
-        alert("✅ Don effectué !");
+        alert(TXT.don.effectue);
 
         const el = document.querySelector("#sj-dollars");
         if (el) el.textContent = soldeAvant - montant;
-        const cag = document.getElementById(`eco-cag-${grp.replace(/\s/g, "_")}`);
+        const cag = document.getElementById(`eco-cag-${grp.replace(/\s/g,"_")}`);
         if (cag) cag.textContent = cagAvant + montant;
       });
-    }catch(e){ err("adminBar", e); }
+    }catch(e){ err("barre membre", e); }
 
     // --- Affichage dollars page profil (résolution par UID depuis l'URL /u{id}) ---
-    // [MAJ] On ne gratte plus .sj-prpsd > span > strong (absent sans groupe) :
-    // l'UID est déjà dans l'URL, on le résout via uid_index.
     try{
       const mUid = location.pathname.match(/^\/u(\d+)/);
       if(mUid){
         const profilField = document.querySelector(".sj-profil .field-dollars > dd > .field_uneditable");
         if(profilField){
-          /* [MAJ v2] uid_index puis la seule feuille du membre visé */
+          // uid_index puis la seule feuille du membre visé
           const p = (await window.EcoCore.firebaseGet("uid_index/" + mUid[1])) || null;
           const membre = p ? await window.EcoCore.firebaseGet("membres/" + enc(p)) : null;
           profilField.textContent = membre ? (membre.dollars ?? 0) : "0";
-          if(membre) console.log(`[EcoV2][Profil] u${mUid[1]} → ${p} → ${membre.dollars} ${MONNAIE_NAME}`);
-          else console.warn("[EcoV2][Profil] UID non indexé dans uid_index :", mUid[1]);
         }
       }
-    }catch(e){ console.warn("[EcoV2][Profil] erreur :", e); }
+    }catch(e){ warn("[Profil] erreur", e); }
 
     loading.remove();
-    log("Initialisation terminée.");
     updatePostDollars();
   }
-
-  window.EcoUI = { coreInit, updatePostDollars };
 
 })();
