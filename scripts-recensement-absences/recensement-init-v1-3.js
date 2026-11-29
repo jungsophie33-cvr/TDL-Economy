@@ -14,11 +14,14 @@
  * Ordre de chargement (pied de page FA, après eco-*.js) :
  *   1. recensement-absence.css  ← <link> dans le thème
  *   2. recensement-config.js
- *   3. recensement-rp-tracker.js
- *   4. recensement-calcul.js
- *   5. recensement-render.js
- *   6. recensement-absence.js
- *   7. recensement-init.js  ← toujours en dernier
+ *   3. recensement-calcul.js
+ *   4. recensement-render.js
+ *   5. recensement-absence.js
+ *   6. recensement-init.js  ← toujours en dernier
+ *
+ * [v1-3] Ligne "recensement-rp-tracker.js" retirée de la liste : ce fichier
+ *   n'existe pas dans le dépôt (référence fantôme — aucun script ne le
+ *   charge ni ne l'appelle).
  */
 
 (function () {
@@ -60,7 +63,7 @@
       if (typeof window.RC?.initRender === "function") {
         window.RC.initRender(zone);
       } else {
-        zone.innerHTML = "<p class='rc-erreur'>⚠️ Module recensement-render.js non chargé.</p>";
+        zone.innerHTML = "<p class='rc-erreur'>Module recensement-render.js non chargé.</p>";
       }
       return;
     }
@@ -73,7 +76,7 @@
       if (typeof window.RC?.initAbsence === "function") {
         window.RC.initAbsence(zone);
       } else {
-        zone.innerHTML = "<p class='rc-erreur'>⚠️ Module recensement-absence.js non chargé.</p>";
+        zone.innerHTML = "<p class='rc-erreur'>Module recensement-absence.js non chargé.</p>";
       }
       return;
     }
