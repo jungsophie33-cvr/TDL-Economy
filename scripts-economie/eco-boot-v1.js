@@ -1,6 +1,9 @@
-// === ECONOMIE V2 – BOOT SEQUENCE ===
-// Auteur : ChatGPT x THE DROWNED LANDS
-console.log("[EcoV2] >>> eco-boot chargé");
+// === SOS ECONOMIE – BOOT SEQUENCE v2 ===
+// Auteur : THE DROWNED LANDS
+//
+// RÔLE : attendre le menu du thème (sj-*), puis lancer EcoUI.coreInit.
+// Chargé en DERNIER, après eco-config, eco-core, eco-ui et eco-gain.
+// [v2] préfixe de log [SOS] ; comportement inchangé.
 
 (function(){
 
@@ -18,10 +21,10 @@ console.log("[EcoV2] >>> eco-boot chargé");
     } else if (tries >= RETRY_MAX) {
       clearInterval(timer);
       warn("menu not found");
-      document.body.prepend(createErrorBanner("Initialisation économie : menu introuvable."));
+      document.body.prepend(createErrorBanner(window.EcoConfig.TEXTES.ui.menuIntrouvable));
     }
   }, RETRY_INTERVAL_MS);
 
-  console.log("[EcoV2] <<< eco-boot prêt");
+  console.log("[SOS] eco-boot prêt");
 
 })();
