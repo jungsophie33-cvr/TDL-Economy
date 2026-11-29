@@ -2,6 +2,7 @@
  * recensement-absence.css — Styles du panneau absences et du recensement · TDL
  * Variables TDL : --dark, --dark2, --clair1, --clair2, --cntr, --cntr3/4/5/6/7,
  *                 --txt, --title1, --font0, --txt1/2/3, --darkopa2, --dark2opa4/5
+ * [v2-2] .abs-card--imminente : carte dont l'absence se termine sous 24 h.
  */
 
 /* =============================================
@@ -210,6 +211,8 @@
 }
 .abs-card:hover { box-shadow: 0 3px 10px var(--darkopa2); }
 .abs-card--expire { background: rgba(120,30,30,.08); border-color: var(--dark2); }
+/* [v2-2] fin imminente (fenêtre 24 h) : ambre, avant le rouge --expire */
+.abs-card--imminente { background: rgba(176,112,20,.10); border-color: #b07014; }
 .abs-section--suppression .abs-card { background: rgba(92,26,26,.07); border-color: rgba(92,26,26,.3); }
 
 .abs-card-pseudo {
