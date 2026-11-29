@@ -20,7 +20,7 @@
   "use strict";
 
   // On attend trois conditions simultanées :
-  //   1. EcoCore prêt (readBin + getPseudo)
+  //   1. EcoCore prêt (firebaseGet + getPseudo)
   //   2. Modules FI prêts (initMembre + initStaff)
   //   3. La div .validation-fiche présente dans le DOM
   //
@@ -32,7 +32,7 @@
   const attente = setInterval(() => {
     if (_fait) { clearInterval(attente); return; }
 
-    const ecoPret  = window.EcoCore?.readBin    && window.EcoCore?.getPseudo;
+    const ecoPret  = window.EcoCore?.firebaseGet && window.EcoCore?.getPseudo;
     const fiPret   = window.FI?.initMembre      && window.FI?.initStaff;
     // [MAJ] TOPIC_SLUG et ZONE_INJECTION définis dans fiche-config.js
     const surPage  = window.FI?.CFG?.TOPIC_SLUG && location.href.includes(window.FI.CFG.TOPIC_SLUG);
