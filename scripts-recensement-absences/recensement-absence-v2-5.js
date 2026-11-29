@@ -23,6 +23,30 @@
  * [MAJ v2] GARDE D'URL : sans elle, recensement-init boucle 30 s sur chaque
  *   page du forum avant d'abandonner.
  *
+ * [MAJ v2-5] LE MEMBRE REPREND LA MAIN SUR SA PROPRE CARTE.
+ *   Les boutons Prolonger / Absence terminée n'existaient que côté staff.
+ *   Un membre qui se rend sur le sujet des absences peut désormais prolonger
+ *   ou clore SA propre déclaration (règle Firebase inchangée : les écritures
+ *   d'une absence restent réservées à son pseudo et au staff).
+ *
+ * [MAJ v2-5] RAPPEL D'EXPIRATION, DÈS LA VEILLE (staff + membre concerné).
+ *   Au chargement du panneau par un membre du staff, chaque absence active
+ *   dont la date de fin est Aujourd'hui ou Demain (RAPPEL_AVANT_J, fenêtre
+ *   calendrier — voir expireBientot) déclenche une notification EcoNotif :
+ *   type 240 au membre concerné, type 241 à tout le staff. Verrou
+ *   notifs_faits par absence ET par date : une prolongation ré-arme le
+ *   rappel pour la nouvelle échéance.
+ *   Limite assumée (pas de serveur) : le rappel part à la PREMIÈRE visite
+ *   staff dans la fenêtre ; personne ne passe de la veille au jour J, pas
+ *   de rappel. Le panneau du recensement (t66) appelle le même rappel : deux
+ *   points d'entrée au lieu d'un. Une carte dans la fenêtre est marquée en
+ *   couleur et taguée « se termine demain / aujourd'hui », donc visible
+ *   pour tous même sans notification partie.
+ *
+ * [MAJ v2-5] Feedback de déclaration branché (OK_ABSENCE restait muet),
+ *   validation début ≤ fin à l'envoi, estStaff lit EcoCore.ADMIN_USERS
+ *   (CFG.STAFF_USERS ne sert plus que de repli — source unique).
+ *
  * LECTURE AILLEURS : recensement-calcul lit absences par versTableau(), qui
  *   accepte les deux formes. Rien à y changer.
  *
@@ -93,8 +117,26 @@
     return new Date() >= finDate;
   }
 
+  /* [v2-5] Vrai si la date de fin est Aujourd'hui ou Demain — la veille de
+     l'échéance, donc. Fenêtre CALENDRIER, pas en heures : « fin » est une
+     date, une fin demain laisse entre 24 et 48 h selon l'heure ; une fenêtre
+     de 24 h n'aurait jamais vu le jour J-1. Retour : "demain" ou
+     "aujourd'hui" pour le tag de la carte. */
+  function expireBientot(abs) {
+    if (!abs.fin || abs.statut !== "en_cours") return null;
+    const dFin = new Date(abs.fin + "T00:00:00");
+    const dRef = new Date(); dRef.setHours(0, 0, 0, 0);
+    const jours = Math.round((dFin - dRef) / 86400000);
+    if (jours < 0 || jours > (CFG().RAPPEL_AVANT_J || 1)) return null;
+    return jours === 0 ? "aujourd'hui" : "demain";
+  }
+
+  /* [v2-5] Source unique de la liste staff : EcoCore.ADMIN_USERS, avec
+     CFG().STAFF_USERS en repli si EcoCore n'est pas encore là. */
   function estStaff() {
-    return CFG().STAFF_USERS.includes(E()?.getPseudo?.() || "");
+    const pseudo = E()?.getPseudo?.() || "";
+    const liste = (E()?.ADMIN_USERS && E().ADMIN_USERS.length) ? E().ADMIN_USERS : (CFG().STAFF_USERS || []);
+    return liste.includes(pseudo);
   }
 
   /* === DONNÉES =====================
@@ -158,7 +200,8 @@
 
   /* La déclaration clôt l'absence active précédente du MÊME membre et crée la
      nouvelle — dans un seul PATCH, donc jamais l'une sans l'autre. Si la
-     branche est encore un tableau, la conversion part dans le même PATCH. */
+     branche est encore un tableau, la conversion part dans le même PATCH.
+     [v2-5] Rend true/false : le formulaire affiche le feedback, puis rafraîchit. */
   async function soumettreDeclaration(data, zone, pseudo) {
     const nouvelle = Object.assign({}, data, {
       id: genId(), statut: "en_cours", cree_le: new Date().toISOString(),
@@ -191,11 +234,39 @@
     catch (e) {
       if (window.console) console.error("[recensement] déclaration", e);
       alert("Enregistrement impossible — ta déclaration n'a pas été prise en compte.");
-      return;
+      return false;
     }
     preremplirReponse(messageDeclaration(nouvelle));
-    afficherPanneau(zone, pseudo);
+    return true;
   }
+
+  /* === RAPPEL D'EXPIRATION (fenêtre : veille + jour J) =============
+     Déclenché au chargement du panneau des absences (ici) et du panneau du
+     recensement (recensement-render, via window.RC.rappelerExpirations).
+     Seul un visiteur STAFF déclenche l'émission : la règle Firebase des
+     notifications réserve l'écriture de la branche d'un autre aux membres
+     du staff (un membre ne peut écrire que sa propre branche). Le verrou uneFois
+     (notifs_faits) porte sur l'absence ET sa date de fin : prolonger
+     ré-arme le rappel pour la nouvelle échéance. */
+  function rappelerExpirations(absencesBrut) {
+    const N = window.EcoNotif;
+    if (!N || typeof N.uneFois !== "function" || !estStaff()) return;
+    const liste = Array.isArray(absencesBrut) ? absencesBrut : versTableau(absencesBrut);
+    liste.forEach(abs => {
+      if (!abs || abs.statut !== "en_cours" || !abs.fin || abs._v1) return;
+      if (!expireBientot(abs)) return;
+      const verrou = "absfin_" + (abs.id || abs.pseudo) + "_" + abs.fin;
+      const d = { pseudo: abs.pseudo, fin: abs.fin };
+      N.uneFois(verrou, function () {
+        /* type 240 : au membre ; type 241 : à tout le staff. */
+        return Promise.all([
+          N.a(abs.pseudo, 240, d, verrou + "_membre"),
+          N.staff(241, d, verrou + "_staff"),
+        ]);
+      });
+    });
+  }
+  window.RC.rappelerExpirations = rappelerExpirations;
 
   /* === SCEDITOR === */
 
@@ -268,7 +339,10 @@ Merci de nous tenir informés
 
   function creerCard(abs, zone, pseudo) {
     const card = document.createElement("div");
-    card.className = "abs-card" + (estExpire(abs) ? " abs-card--expire" : "");
+    const bientot = expireBientot(abs);   // [v2-5] "demain"/"aujourd'hui" ou null
+    card.className = "abs-card"
+      + (estExpire(abs) ? " abs-card--expire" : "")
+      + (bientot ? " abs-card--imminente" : "");
     card.dataset.absId = abs.id || "";
     card.dataset.cle   = abs._k;          /* [MAJ v2] la clé, pour les écritures */
 
@@ -278,7 +352,11 @@ Merci de nous tenir informés
 
     const datesEl = document.createElement("span");
     datesEl.className = "abs-card-dates";
-    datesEl.textContent = abs.fin ? `${abs.debut} → ${abs.fin}` : `Depuis le ${abs.debut}`;
+    /* [v2-5] tag « se termine demain / aujourd'hui » quand la fin est imminente */
+    const tagFin = bientot
+      ? ` · ${bientot === "aujourd'hui" ? T().SE_TERMINE_AUJOURDHUI : T().SE_TERMINE_DEMAIN}`
+      : "";
+    datesEl.textContent = (abs.fin ? `${abs.debut} → ${abs.fin}` : `Depuis le ${abs.debut}`) + tagFin;
 
     card.append(pseudoEl, datesEl);
 
@@ -292,15 +370,23 @@ Merci de nous tenir informés
       card.appendChild(lien);
     }
 
-    // Admin : boutons de gestion
-    if (estStaff()) card.appendChild(creerActionsAdmin(abs, zone, pseudo));
+    // [v2-5] boutons de gestion : staff sur toute card, membre sur SA card
+    if (estStaff()) {
+      card.appendChild(creerActionsGestion(abs, zone, pseudo, true));
+    } else if (abs.pseudo === pseudo) {
+      card.appendChild(creerActionsGestion(abs, zone, pseudo, false));
+    }
 
     return card;
   }
 
-  /* === ADMIN — boutons par card === */
+  /* === GESTION — boutons par card =====================
+     [v2-5] Un seul constructeur, deux publics :
+       staff = true  → boutons staff (Prendre des nouvelles + prolonger + clore)
+       staff = false → boutons membre sur sa propre absence (prolonger + clore)
+     Les libellés comme les écritures passent par les mêmes fonctions. */
 
-  function creerActionsAdmin(abs, zone, pseudo) {
+  function creerActionsGestion(abs, zone, pseudo, staff) {
     const wrap = document.createElement("div");
     wrap.className = "abs-admin";
 
@@ -308,8 +394,8 @@ Merci de nous tenir informés
        première déclaration, qui convertit la branche. */
     const figee = !!abs._v1;
 
-    // "Prendre des nouvelles" : visible uniquement si la date de fin est dépassée
-    if (estExpire(abs) && abs.lien_sujet) {
+    // "Prendre des nouvelles" : staff uniquement, si la date de fin est dépassée
+    if (staff && estExpire(abs) && abs.lien_sujet) {
       const btnNew = document.createElement("button");
       btnNew.className = "abs-btn abs-btn--nouvelles";
       btnNew.textContent = T().BTN_NOUVELLES;
@@ -324,7 +410,7 @@ Merci de nous tenir informés
     // "Prolonger" : formulaire inline de nouvelle date
     const btnProl = document.createElement("button");
     btnProl.className = "abs-btn abs-btn--prolonger";
-    btnProl.textContent = T().BTN_PROLONGER;
+    btnProl.textContent = staff ? T().BTN_PROLONGER : T().BTN_MEMBRE_PROLONGER;
     btnProl.disabled = figee;
     const zoneDate = document.createElement("div");
     zoneDate.className = "abs-prolonger-zone";
@@ -336,10 +422,11 @@ Merci de nous tenir informés
     zoneDate.querySelector(".abs-btn--confirmer").addEventListener("click", async (ev) => {
       const nouvDate = zoneDate.querySelector(".abs-input-date").value;
       if (!nouvDate) return;
+      if (nouvDate < today()) { alert(T().ERR_DATE_PASSEE); return; }
       ev.target.disabled = true;
       const ok = await prolongerAbsence(abs._k, nouvDate);
       ev.target.disabled = false;
-      if (!ok) { alert("Prolongation impossible — rien n'a été modifié."); return; }
+      if (!ok) { alert(T().ERR_PROLONGATION); return; }
       abs.fin = nouvDate; zoneDate.hidden = true;
       const card = wrap.closest(".abs-card");
       if (card) card.querySelector(".abs-card-dates").textContent = `${abs.debut} → ${nouvDate}`;
@@ -349,12 +436,12 @@ Merci de nous tenir informés
     // "Absence terminée" : toujours disponible
     const btnCloture = document.createElement("button");
     btnCloture.className = "abs-btn abs-btn--cloturer";
-    btnCloture.textContent = T().BTN_CLOTURER;
+    btnCloture.textContent = staff ? T().BTN_CLOTURER : T().BTN_MEMBRE_CLOTURER;
     btnCloture.disabled = figee;
     btnCloture.addEventListener("click", async () => {
       btnCloture.disabled = true;
       const ok = await cloturerAbsence(abs._k);
-      if (!ok) { btnCloture.disabled = false; alert("Clôture impossible — rien n'a été modifié."); return; }
+      if (!ok) { btnCloture.disabled = false; alert(T().ERR_CLOTURE); return; }
       afficherPanneau(zone, pseudo);
     });
     wrap.appendChild(btnCloture);
@@ -452,9 +539,12 @@ Merci de nous tenir informés
       const type = form.querySelector("[name='abs-type']:checked")?.value;
       if (!type) return;
       const debut = form.querySelector("#abs-debut").value;
+      const fin   = form.querySelector("#abs-fin").value || null;
+      /* [v2-5] la fin estimée doit suivre le début */
+      if (debut && fin && fin < debut) { alert(T().ERR_DATES); return; }
       const data = {
         pseudo, type, debut,
-        fin:        form.querySelector("#abs-fin").value || null,
+        fin,
         lien_sujet: form.querySelector("#abs-lien").value.trim() || null,
         suppression_totale: type === TYPES().SUPPRESSION
           ? (!comptes.length || form.querySelector("[name='abs-suppr']:checked")?.value === "totale")
@@ -464,7 +554,15 @@ Merci de nous tenir informés
           : null,
       };
       btnEnvoi.disabled = true;
-      soumettreDeclaration(data, zone, pseudo).finally(() => { btnEnvoi.disabled = false; });
+      soumettreDeclaration(data, zone, pseudo).then(ok => {
+        btnEnvoi.disabled = false;
+        if (!ok) return;
+        /* [v2-5] OK_ABSENCE était défini mais jamais affiché. Le message de
+           déclaration est déjà prérempli dans la réponse rapide : on le dit,
+           puis on rafraîchit le panneau (la nouvelle carte apparaît). */
+        result.textContent = T().OK_ABSENCE;
+        setTimeout(() => afficherPanneau(zone, pseudo), 4000);
+      });
     });
     const result = document.createElement("div");
     result.className = "abs-result";
@@ -492,6 +590,10 @@ Merci de nous tenir informés
     zone.innerHTML = "";
 
     const absActives = absences.filter(a => a.statut === "en_cours");
+
+    /* [v2-5] rappel d'expiration — premier point d'entrée (l'autre est le recensement).
+       No-op silencieux pour un visiteur non staff ou sans EcoNotif. */
+    try { rappelerExpirations(absences); } catch (e) { if (window.console) console.warn("[recensement] rappel", e); }
 
     const sectionData = [
       ["Présences réduites",        absActives.filter(a => a.type === TYPES().REDUITE),     "reduite"],
