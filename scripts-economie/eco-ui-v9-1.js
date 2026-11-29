@@ -23,7 +23,7 @@
   const {
     log, warn, err,
     getPseudo, getUserId, getMessagesCount,
-    insertAfter, createErrorBanner,
+    insertAfter, createErrorBanner,   // insertAfter conservé pour l'API, plus utilisé ici
     MONNAIE_NAME, GROUPS, ADMIN_USERS, DEFAULT_DOLLARS
   } = window.EcoCore;
 
@@ -45,13 +45,16 @@
   }
 
   // ---------- TOAST DE GAIN ----------
+  // [v9.1] Rendu en innerHTML : TEXTES.toastGain accepte les balises HTML
+  // (icônes fi- du CDN Flaticon déjà chargé par le forum).
   // [v9] Déménagé d'eco-core ; styles dans CSS-economie-v1.css (.eco-toast-gain).
   function showEcoGain(gain){
     if(!gain || gain <= 0) return;
     const t = CFG.TEXTES;
     const n = document.createElement("div");
     n.className = "eco-toast-gain";
-    n.textContent = t.toastGain
+    // Toast de gain : champ toastGain rendu en HTML (icônes fi- admises).
+    n.innerHTML = t.toastGain
       .replace("{montant}", gain)
       .replace("{monnaie}", MONNAIE_NAME);
     document.body.appendChild(n);
@@ -186,7 +189,9 @@
     const loading = document.createElement("div");
     loading.id = "eco-loading";
     loading.textContent = TXT.chargement;
-    insertAfter(menu, loading);
+    // [v9.1] Flottant en haut de page (même emplacement que le toast de gain),
+    // plus dans le menu. Styles : #eco-loading dans CSS-economie-v1.css.
+    document.body.appendChild(loading);
 
     // Quatre branches (~3 ko) au lieu de la racine. doubles_comptes n'est
     // utile qu'au renommage, mais il est minuscule et le lire ici évite une
@@ -195,7 +200,9 @@
     try{ record = await lireEco(["membres","uid_index","cagnottes","doubles_comptes"]); }
     catch(e){
       err("lecture Firebase", e);
-      loading.replaceWith(createErrorBanner(TXT.erreurLecture));
+      const b = createErrorBanner(TXT.erreurLecture);
+      b.classList.add("eco-flottant");
+      loading.replaceWith(b);
       return;
     }
 
@@ -218,7 +225,12 @@
     const pseudo = getPseudo(), uid = getUserId();
 
     if(!pseudo || pseudo.toLowerCase() === "anonymous" || uid === -1){
-      loading.replaceWith(createErrorBanner(TXT.invitesRefuses));
+      // [v9.1] Bannière flottante éphémère : même place que le toast de gain,
+      // retirée après invitesRefusesDureeMs (config).
+      const b = createErrorBanner(TXT.invitesRefuses);
+      b.classList.add("eco-flottant");
+      loading.replaceWith(b);
+      setTimeout(() => b.remove(), TXT.invitesRefusesDureeMs);
       return;
     }
 
