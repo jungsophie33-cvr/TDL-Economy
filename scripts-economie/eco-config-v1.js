@@ -1,4 +1,4 @@
-// === SOS ECONOMIE – CONFIG (source unique des textes et valeurs) ===
+// === SOS ECONOMIE – CONFIG ===
 // Auteur : THE DROWNED LANDS
 //
 // RÔLE : ce fichier centralise TOUT ce qui est modifiable dans l'économie :
@@ -49,8 +49,8 @@
     COMMUNAUTES: {
       3: { court: "Les Goulipiats", long: "Les Goulipiats",              jouable: true  },
       4: { court: "Les Fardoches",  long: "Les Fardoches",               jouable: true  },
-      5: { court: "Les Ashlanders", long: "Les Ashlanders",              jouable: true  },
-      6: { court: "Les Spectres",   long: "Les Spectres de Baron Samedi", jouable: true  },
+      5: { court: "Les Ashlanders", long: "Les Ashlanders",             jouable: true  },
+      6: { court: "Les Spectres",   long: "Les Spectres de Baron Samdi", jouable: true  },
       7: { court: "Les Perles",     long: "Les Perles de Cocodrie",      jouable: true  },
       8: { court: "Providence",     long: "Main de la Providence",       jouable: false }
     },
@@ -181,17 +181,20 @@
     // ---------- TEXTES AFFICHÉS ----------
     TEXTES: {
       // Toast de gain (showEcoGain). {montant} et {monnaie} sont remplacés.
-      toastGain: "+{montant} {monnaie}",
-      toastDurees: { apparition: 50, affichage: 3500, fondu: 600 },
+      // Le champ est rendu en HTML : les balises y sont admises (icônes fi-
+      // du CDN Flaticon déjà chargé par le forum, etc.).
+      toastGain: '<i class="fi fi-sr-sack-dollar" aria-hidden="true"></i> +{montant} {monnaie}',
+      toastDurees: { apparition: 50, affichage: 2500, fondu: 600 },
 
       // Bandeau « Connexion automatique » (membre sans la coche FA).
       bandeauAutologin: "Tes outils TDL sont en veille : coche « Connexion automatique » à ta prochaine connexion, puis recharge la page.",
       bandeauDureeMs: 15000,
 
       ui: {
-        chargement: "Initialisation de l'économie…",
+        chargement: "Initialisation économie…",
         erreurLecture: "Erreur : lecture Firebase impossible.",
         invitesRefuses: "Les invités n'ont pas accès à l'économie.",
+        invitesRefusesDureeMs: 3500,
         menuIntrouvable: "Initialisation économie : menu introuvable.",
         urlBoutique: "https://thedrownedlands.forumactif.com/t89-la-boutique",
         alerteCagnottes: "Cagnottes:",
@@ -200,7 +203,7 @@
           montantInvalide: "Montant invalide.",
           groupeInconnu: "Ton groupe est inconnu.",
           fondsInsuffisants: "Fonds insuffisants !",
-          erreurDebit: "Erreur lors du débit : don non effectué.",
+          erreurDebit: "Erreur lors du débit, don non effectué.",
           effectue: "Don effectué !",
           annule: "Erreur : don annulé, ton solde est inchangé."
         }
