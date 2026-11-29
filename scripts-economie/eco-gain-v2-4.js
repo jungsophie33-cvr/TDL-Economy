@@ -1,66 +1,52 @@
-// === ECONOMIE V2 – GAIN SYSTEM ===
-// Auteur : ChatGPT x THE DROWNED LANDS
-console.log("[EcoV2] >>> eco-gain chargé");
+// === SOS ECONOMIE – GAIN SYSTEM v2-4 ===
+// Auteur : THE DROWNED LANDS
+//
+// RÔLE : gains automatiques après publication d'un message (barème par zone,
+// bonus hashtags / réactivité / longueur, paliers de messages), recensement
+// RP mensuel, journaux d'audit. Barèmes, zones et délais : eco-config-v1.js
+// (GAINS). Le toast affiché est EcoUI.showEcoGain (eco-ui v9).
+//
+// HISTORIQUE CONDENSÉ :
+//   v2-3 ancre #<id> pour viser le message publié (jamais « le dernier de la
+//          page »), accumulateurs puis écritures ciblées en parallèle,
+//          journal des gros bonus uniquement ;
+//   v2-4  config externalisée, préfixe [SOS], emotes retirées des logs, logs
+//          de debug retirés, capture du post consolidée (le double écouteur
+//          click+submit et la relance 3 s étaient redondants avec le fallback
+//          global ; le bouton visé est input[name="post"] = Envoyer, jamais
+//          Prévisualiser), toast unique (palier + gain cumulés), clamp
+//          Math.max(0,…) retiré de la transaction de gain (un gain n'est
+//          jamais négatif).
 
 (function(){
 
-    const {
+  if (!window.EcoCore || !window.EcoUI) {
+    console.error("[SOS] eco-gain : eco-core ou eco-ui manquant — vérifier l'ordre de chargement.");
+    return;
+  }
+
+  const {
     log, warn, err,
-    getPseudo, getMessagesCount, showEcoGain
+    getPseudo, getMessagesCount
   } = window.EcoCore;
 
-  const { updatePostDollars } = window.EcoUI;
+  const { updatePostDollars, showEcoGain } = window.EcoUI;
 
-  // ---------- GAINS AUTOMATIQUES ----------
-  const GAIN_RULES = {
-    presentation_new: 20,
-    presentation_reply: 5,
-    preliens_or_gestion_new: 10,
-    preliens_or_gestion_reply: 5,
-    houma_terrebonne_new: 15,
-    houma_terrebonne_reply: 10,
-    vote_topic_reply: 2
-  };
+  const CFG  = window.EcoConfig;
+  const G    = CFG.GAINS;
+  const CLES = CFG.CLES;
 
-  // ---------- BONUS PAR TAGS ----------
-  const TAG_BONUS = {
-    "#intrigue": 10,
-    "#event": 5,
-    "#enquete": 5,
-    "#solve": 60,
-    "#defi": 5,
-    "#mintrigue": 5,
-    "#sujet-terminé": 50
-  };
+  // ---------- GAINS AUTOMATIQUES (barèmes : eco-config) ----------
+  const GAIN_RULES      = G.GAIN_RULES;
+  const TAG_BONUS       = G.TAG_BONUS;
+  const FORUM_IDS       = G.FORUM_IDS;
+  const RP_ZONES        = G.RP_ZONES;
+  const MESSAGE_REWARDS = G.MESSAGE_REWARDS;
 
-  const FORUM_IDS = {
-    presentations: "/f5-presentations",
-    preliens: "/f4-en-construction",
-    gestionPersos: "/f33-fiches-de-liens",
-    journalPersos: "/f34-journaux-de-personnages",
-    voteTopicName: "/t22-vote-aux-top-sites"
-  };
-
-  const RP_ZONES = [
-    "/f7-les-bayous-sauvages",
-    "/f8-downtown-houma",
-    "/f9-bayou-cane",
-    "/f10-bayou-blue",
-    "/f11-mandalay-national-wildlife-refuge",
-    "/f12-terrebonne-bay",
-    "/f46-cocodrie",
-    "/f47-chauvin-lacs",
-    "/f36-la-louisiane",
-    "/f37-la-nouvelle-orleans",
-    "/f45-baton-rouge",
-    "/f29-bourg",
-    "/f30-ashland",
-    "/f31-montegut",
-    "/f38-le-reste-du-monde"
-  ];
+  // Exposé pour les scripts externes (recensement, notifications RP).
   window.EcoCore.RP_ZONES = RP_ZONES;
 
-   /* [MAJ] Le décompte fait autorité est celui affiché dans le message */
+  // Le décompte fait autorité est celui affiché dans le message.
   function motsDuPost(post) {
     if (!post) return 0;
     var attr = parseInt(post.getAttribute("data-mots"), 10);
@@ -74,20 +60,16 @@ console.log("[EcoV2] >>> eco-gain chargé");
     return (texte.match(/\p{L}[\p{L}\p{N}'’-]*/gu) || []).length;
   }
 
-function getWordCountBonus(words) {
-  if (words > 3000) return 20;
-  if (words > 2000) return 15;
-  if (words > 1000) return 10;
-  return 0;
-}
+  function getWordCountBonus(words) {
+    let bonus = 0;
+    G.LONGUEUR.forEach(p => { if (words > p.mots) bonus = p.bonus; });
+    return bonus;
+  }
 
-  /* [MAJ] Après publication, FA redirige vers …/tNN-slug#<id_du_post> :
-     l'ancre désigne le message qu'on vient d'écrire. « Le dernier message de
-     la page » est une approximation qui se trompe dès que la pagination ou
-     l'ordre d'affichage ne coopèrent pas — et on crédite alors un membre sur
-     le texte d'un autre. Repli sur le dernier message si l'ancre manque.
-     Renvoie l'INDICE, pour que le bonus de réactivité puisse viser le
-     message précédent du même fil. */
+  // Après publication, FA redirige vers …/tNN-slug#<id_du_post> : l'ancre
+  // désigne le message qu'on vient d'écrire. Repli sur le dernier message si
+  // l'ancre manque. Renvoie l'INDICE, pour que le bonus de réactivité puisse
+  // viser le message précédent du même fil.
   function corpsDesPosts() {
     return Array.prototype.slice.call(document.querySelectorAll(".sj-post-msg"));
   }
@@ -105,44 +87,47 @@ function getWordCountBonus(words) {
     return corps.length - 1;
   }
 
-  /* Le texte vit dans le premier div enfant quand il y en a un ; sinon
-     l'élément lui-même. Évite d'attraper la signature ou un bloc de tags. */
+  // Le texte vit dans le premier div enfant quand il y en a un ; sinon
+  // l'élément lui-même. Évite d'attraper la signature ou un bloc de tags.
   function corpsTexte(el) {
     if (!el) return null;
     return el.querySelector(":scope > div") || el;
   }
 
-  // --- DÉTECTION DES POSTS (nouveau + correctif newtopic direct) ---
+  // --- ENREGISTREMENT DU POST AVANT ENVOI ---
+  // Trois filets, par ordre de fiabilité :
+  //   1. écouteur submit sur chaque formulaire (fid précis) ;
+  //   2. fallback GLOBAL : capture de tout submit vers /post sur le document ;
+  //   3. cas newtopic : mousedown sur le bouton Envoyer (input[name="post"])
+  //      + beforeunload, car la création directe peut quitter la page sans
+  //      déclencher l'événement submit.
+  // [v2-4] L'écouteur click sur le premier bouton submit a été retiré : il se
+  // déclenchait en double du submit ET visait possiblement « Prévisualiser ».
+  function enregistrerPost(data) {
+    try { sessionStorage.setItem(CLES.JUST_POSTED, JSON.stringify(data)); } catch (e) {}
+  }
+
   function ecoAttachPostListeners() {
     const forms = document.querySelectorAll(
       'form[name="post"], form#quick_reply, form[action*="post"], form[action*="posting"], form#qrform'
     );
 
-    if (!forms.length) {
-      console.warn("[EcoV2] Aucun formulaire de post trouvé (attente DOM).");
-      return;
-    }
-
     forms.forEach(f => {
       if (f.__eco_listening) return;
       f.__eco_listening = true;
 
-      log("Formulaire de post détecté :", f.action || "(aucune action)");
-
-      const handler = () => {
+      f.addEventListener("submit", () => {
         try {
-          // Détecter le mode à partir de l'URL d'action (ou d'un input caché "mode")
           const urlObj = new URL(f.action || location.href, location.origin);
           const mode = (urlObj.searchParams.get("mode") || f.querySelector('input[name="mode"]')?.value || "").toLowerCase();
 
-          // ❌ Ne rien enregistrer pour édition/suppression
+          // Rien à enregistrer pour édition/suppression
           if (mode === "editpost" || mode === "delete") {
-            sessionStorage.removeItem("ecoJustPosted");
-            console.log("[EcoV2] submit ignoré (", mode, ") — aucun gain.");
+            try { sessionStorage.removeItem(CLES.JUST_POSTED); } catch (e) {}
             return;
           }
 
-          const isNewTopic = location.href.includes("mode=newtopic"); // ou !!f.querySelector('input[name="subject"]')
+          const isNewTopic = location.href.includes("mode=newtopic");
           // ForumId : breadcrumb > input hidden f > fallback
           let forumId = null;
           const bc = document.querySelector(".sub-header-path");
@@ -157,86 +142,54 @@ function getWordCountBonus(words) {
           }
           if (!forumId) forumId = location.pathname;
 
-          // On enregistre aussi le "mode" pour que le check ultérieur sache quoi faire
-          const data = { t: Date.now(), newTopic: isNewTopic, fid: forumId, mode };
-          sessionStorage.setItem("ecoJustPosted", JSON.stringify(data));
-          console.log("[EcoV2] 🧩 ecoJustPosted enregistré :", data);
-        } catch (e) {
-          console.error("[EcoV2] ecoAttachPostListeners error", e);
-        }
-      };
+          enregistrerPost({ t: Date.now(), newTopic: isNewTopic, fid: forumId, mode });
+        } catch (e) { err("attachPostListeners", e); }
+      });
 
-      // Capture standard (réponses)
-      f.addEventListener("submit", handler);
-
-      // Capture sur clic bouton envoyer
-      const btn = f.querySelector('input[type="submit"], button[type="submit"]');
-      if (btn) btn.addEventListener("click", handler);
-
-      // --- Cas spécial : création directe d’un nouveau sujet (sans prévisualisation) ---
+      // Création directe d'un nouveau sujet (sans prévisualisation) :
+      // capture avant que la page quitte.
       if (location.href.includes("mode=newtopic")) {
-        const sendBtn = f.querySelector('input[type="submit"], button[type="submit"], input[name="post"]');
+        const sendBtn = f.querySelector('input[name="post"], button[name="post"]')
+                    || f.querySelector('input[type="submit"], button[type="submit"]');
         if (sendBtn) {
-          // 🧩 capture avant que la page quitte
           sendBtn.addEventListener("mousedown", () => {
             try {
               const fid = f.querySelector("input[name='f']")?.value || location.pathname;
-              const data = { t: Date.now(), newTopic: true, fid };
-              sessionStorage.setItem("ecoJustPosted", JSON.stringify(data));
-              console.log("[EcoV2] 🖱️ mousedown enregistré avant envoi :", data);
-            } catch (e) {
-              console.error("[EcoV2] newtopic mousedown error", e);
-            }
-          });
-
-          // 🔹 Sécurité ultime : beforeunload si le navigateur le permet
-          window.addEventListener("beforeunload", () => {
-            try {
-              const fid = f.querySelector("input[name='f']")?.value || location.pathname;
-              const data = { t: Date.now(), newTopic: true, fid };
-              sessionStorage.setItem("ecoJustPosted", JSON.stringify(data));
-              console.log("[EcoV2] 💾 beforeunload newtopic enregistré (fallback):", data);
-            } catch (e) {
-              console.error("[EcoV2] beforeunload newtopic error", e);
-            }
+              enregistrerPost({ t: Date.now(), newTopic: true, fid });
+            } catch (e) { err("newtopic mousedown", e); }
           });
         }
       }
     });
   }
 
-  // Installer les écouteurs AU CHARGEMENT, après un petit délai (FA injecte parfois tard)
+  // Installer les écouteurs AU CHARGEMENT, après un petit délai (FA injecte
+  // parfois tard). Seconde passe à 5 s : idempotente (garde __eco_listening),
+  // elle rattrape un formulaire injecté après le premier passage.
   window.addEventListener("load", () => {
-    setTimeout(() => { ecoAttachPostListeners(); }, 1500);
+    setTimeout(() => { ecoAttachPostListeners(); }, G.DELAIS.ATTACHE_MS);
+    setTimeout(() => { ecoAttachPostListeners(); }, 5000);
   });
 
-  // Relance légère si rien n’a été intercepté
-  setTimeout(() => {
-    if (!sessionStorage.getItem("ecoJustPosted")) ecoAttachPostListeners();
-  }, 3000);
-
-  // Fallback ultime : avant de quitter la page de création de sujet
+  // Fallback avant de quitter la page de création de sujet.
   if (location.href.includes("/post") && location.href.includes("mode=newtopic")) {
     window.addEventListener("beforeunload", () => {
       try {
         const fInput = document.querySelector('input[name="f"]');
         const fid = fInput ? fInput.value : location.pathname;
-        const data = { t: Date.now(), newTopic: true, fid };
-        sessionStorage.setItem("ecoJustPosted", JSON.stringify(data));
-      } catch (e) { console.error("[EcoV2] beforeunload error", e); }
+        enregistrerPost({ t: Date.now(), newTopic: true, fid });
+      } catch (e) { err("beforeunload newtopic", e); }
     });
   }
 
-  // --- VÉRIFICATION APRÈS REDIRECTION ---
-// --- VÉRIFICATION APRÈS REDIRECTION (écriture atomique par sous-chemins) ---
+  // --- VÉRIFICATION APRÈS REDIRECTION (écriture atomique par sous-chemins) ---
   async function ecoCheckPostGain(info) {
     try {
-      const s = info || JSON.parse(sessionStorage.getItem("ecoJustPosted") || "null");
+      const s = info || JSON.parse(sessionStorage.getItem(CLES.JUST_POSTED) || "null");
       if (!s) return;
 
       if (s.mode === "editpost" || s.mode === "delete") {
-        console.log("[EcoV2][GAIN] Action ignorée (", s.mode, ") — aucun gain.");
-        sessionStorage.removeItem("ecoJustPosted");
+        try { sessionStorage.removeItem(CLES.JUST_POSTED); } catch (e) {}
         return;
       }
 
@@ -248,32 +201,30 @@ function getWordCountBonus(words) {
       const isEdit = href.includes("mode=editpost");
       const isDelete = href.includes("mode=delete");
       if (isPreview || isEdit || isDelete) {
-        const reason = isPreview ? "prévisualisation" : isEdit ? "édition" : "suppression";
-        console.log(`[EcoV2][GAIN] Action ignorée (${reason}) — aucun gain.`);
-        sessionStorage.removeItem("ecoJustPosted");
+        try { sessionStorage.removeItem(CLES.JUST_POSTED); } catch (e) {}
         return;
       }
 
-      // attendre la breadcrumb (max 2s)
+      // attendre la breadcrumb (max ANCRE_MAX_MS)
       await new Promise(resolve => {
         if (document.querySelector(".sub-header-path")) return resolve();
         const obs = new MutationObserver(() => {
           if (document.querySelector(".sub-header-path")) { obs.disconnect(); resolve(); }
         });
         obs.observe(document.body, { childList: true, subtree: true });
-        setTimeout(() => { obs.disconnect(); resolve(); }, 2000);
+        setTimeout(() => { obs.disconnect(); resolve(); }, G.DELAIS.ANCRE_MAX_MS);
       });
 
-            /* [MAJ] la SEULE feuille du membre (~300 o) au lieu des 190 ko de la
-         racine. Elle porte tout ce dont ce bloc a besoin : l'existence du
-         membre, son dernier palier, et son solde pour l'affichage optimiste. */
+      // La SEULE feuille du membre (~300 o) au lieu de la racine. Elle porte
+      // tout ce dont ce bloc a besoin : l'existence du membre, son dernier
+      // palier, et son solde pour l'affichage optimiste.
       const P   = encodeURIComponent(pseudo);
       const moi = await window.EcoCore.firebaseGet("membres/" + P);
       if (!moi) return;
 
       // ====== ACCUMULATEURS (rien n'est écrit avant la fin) ======
-      let   deltaDollars = 0;                          // somme à appliquer en UNE transaction
-      let   nouveauPalier = null;                      // seuil de message à enregistrer, si franchi
+      let   deltaDollars = 0;                          // somme appliquée en UNE transaction
+      let   nouveauPalier = null;                       // seuil de message, si franchi
       const journaux   = [];                           // [ [noeud, entrée], … ] -> push (POST)
 
       // ---- Détermination du chemin forum ----
@@ -308,7 +259,6 @@ function getWordCountBonus(words) {
       } else if (location.pathname.includes(FORUM_IDS.voteTopicName)) {
         if (!isNew) gain = GAIN_RULES.vote_topic_reply;
       }
-      console.log("[EcoV2][gain-check] path=", path, "isNew=", isNew, "gain=", gain);
 
       // ---- BONUS TAGS ----
       try {
@@ -322,19 +272,16 @@ function getWordCountBonus(words) {
           for (const [tag, bonus] of Object.entries(TAG_BONUS)) {
             if (text.includes(tag)) {
               tagBonus += bonus;
-              console.log(`[EcoV2][TAG BONUS] ${tag} détecté → +${bonus}`);
-              // [MAJ] Journal réservé aux gros bonus — #solve (60) et
-              // #sujet-terminé (50). Les +5/+10 suivent le rythme des posts
-              // et n'ont aucune valeur d'audit.
-              if (bonus >= 25) {
+              // Journal réservé aux gros bonus (seuil : eco-config). Les +5/+10
+              // suivent le rythme des posts et n'ont aucune valeur d'audit.
+              if (bonus >= G.JOURNAL_BONUS_MIN) {
                 journaux.push(["tags_usage", { date: new Date().toISOString(), membre: pseudo, tag, montant: bonus, url: location.href }]);
               }
             }
           }
-          if (tagBonus > 0) { gain += tagBonus; console.log(`[EcoV2][TAG BONUS] total +${tagBonus}, gain ${gain}`); }
-          else console.log("[EcoV2][TAG BONUS] aucun tag valide.");
-        } else console.log("[EcoV2][TAG BONUS] aucun message trouvé.");
-      } catch (e) { console.warn("[EcoV2] erreur tags", e); }
+          gain += tagBonus;
+        }
+      } catch (e) { warn("erreur tags", e); }
 
       // ---- BONUS RÉACTIVITÉ (RP) ----
       try {
@@ -367,15 +314,14 @@ function getWordCountBonus(words) {
               }
               if (prevDate && !isNaN(prevDate)) {
                 const hoursDiff = (Date.now() - prevDate.getTime()) / 36e5;
-                let reactivityBonus = 0;
-                if (hoursDiff < 24) reactivityBonus = 10;
-                else if (hoursDiff < 48) reactivityBonus = 5;
-                if (reactivityBonus > 0) { gain += reactivityBonus; console.log(`[EcoV2][BONUS RP] ${hoursDiff.toFixed(1)}h → +${reactivityBonus}`); }
+                for (const palier of G.REACTIVITE) {
+                  if (hoursDiff < palier.heures) { gain += palier.bonus; break; }
+                }
               }
             }
           }
         }
-      } catch (e) { console.warn("[EcoV2][BONUS RP] erreur", e); }
+      } catch (e) { warn("[BONUS RP] erreur", e); }
 
       // ---- BONUS LONGUEUR (RP) ----
       try {
@@ -391,44 +337,33 @@ function getWordCountBonus(words) {
           if (i >= 0) {
             const wordCount = motsDuPost(corps[i]);
             const lengthBonus = getWordCountBonus(wordCount);
-            console.log(`[EcoV2][BONUS LONGUEUR] ${wordCount} mots (post ${i + 1}/${corps.length})`);
-            // [MAJ] Journal conditionné au gain : la ligne était hors du if,
-            // ce qui enregistrait tous les posts RP, y compris à 0 $.
+            // Journal conditionné au gain : n'enregistre que les posts RP
+            // primés, jamais les 0 $.
             if (lengthBonus > 0) {
               gain += lengthBonus;
-              console.log(`[EcoV2][BONUS LONGUEUR] +${lengthBonus}`);
               journaux.push(["rewards_wordcount", { date: new Date().toISOString(), membre: pseudo, mots: wordCount, montant: lengthBonus, url: location.href }]);
             }
           }
         }
-      } catch (e) { console.warn("[EcoV2][BONUS LONGUEUR] erreur", e); }
+      } catch (e) { warn("[BONUS LONGUEUR] erreur", e); }
 
       // ---- PALIERS DE MESSAGES ----
       try {
         const msgCount = getMessagesCount();
         const lastAward = moi.lastMessageThresholdAwarded || 0;
-        const MESSAGE_REWARDS = [
-          { threshold: 100, reward: 5 }, { threshold: 500, reward: 10 }, { threshold: 1000, reward: 15 },
-          { threshold: 1500, reward: 20 }, { threshold: 2000, reward: 25 }, { threshold: 3000, reward: 30 },
-          { threshold: 4000, reward: 40 }, { threshold: 5000, reward: 50 }, { threshold: 6000, reward: 60 },
-          { threshold: 7000, reward: 70 }, { threshold: 8000, reward: 80 }, { threshold: 9000, reward: 90 },
-          { threshold: 10000, reward: 100 }
-        ];
         const nextReward = MESSAGE_REWARDS.find(r => msgCount >= r.threshold && r.threshold > lastAward);
         if (nextReward) {
           deltaDollars += nextReward.reward;
           nouveauPalier = nextReward.threshold;
-          console.log(`[EcoV2][PALIER] ${pseudo} → ${nextReward.threshold} msg → +${nextReward.reward}$`);
-          showEcoGain(nextReward.reward);
+          log(`[PALIER] ${pseudo} -> ${nextReward.threshold} msg -> +${nextReward.reward}`);
         }
-      } catch (e) { console.warn("[EcoV2] erreur paliers", e); }
+      } catch (e) { warn("erreur paliers", e); }
 
-      // ---- Appliquer le gain de post ----
-      if (gain > 0) {
-        deltaDollars += gain;
-        showEcoGain(gain);
-        console.log(`[EcoV2] 💰 +${gain} ${window.EcoCore.MONNAIE_NAME} pour ${pseudo}`);
-      }
+      // ---- Total du gain de post ----
+      if (gain > 0) deltaDollars += gain;
+
+      // [v2-4] Toast unique : palier et gain cumulés en un seul affichage.
+      if (deltaDollars > 0) showEcoGain(deltaDollars);
 
       // ====== ÉCRITURES CIBLÉES (chemins disjoints entre membres) ======
       const ecritures = [];
@@ -438,7 +373,7 @@ function getWordCountBonus(words) {
         ecritures.push(
           window.EcoCore.firebaseTransaction(
             "membres/" + P + "/dollars",
-            cur => Math.max(0, (cur || 0) + deltaDollars)
+            cur => (cur || 0) + deltaDollars
           )
         );
         // affichage optimiste immédiat (le serveur calculera la même valeur)
@@ -473,12 +408,10 @@ function getWordCountBonus(words) {
       // tout en parallèle ; un échec isolé n'annule pas les autres
       try {
         await Promise.all(ecritures.map(p => p.catch(e => warn("écriture gain", e))));
-        log("Gains écrits (ciblé/atomique).");
       } catch (e) { err("écriture gains", e); }
 
       // cache local invalidé pour refléter les nouvelles valeurs
-      sessionStorage.removeItem("eco_cache_record");
-      sessionStorage.removeItem("eco_cache_time");
+      window.EcoCore.invalidateCache();
       updatePostDollars();
 
       // mise à jour visuelle dès que le nouveau post apparaît
@@ -486,12 +419,11 @@ function getWordCountBonus(words) {
         const observer = new MutationObserver((m, obs) => {
           if (document.querySelectorAll(".sj-post-proftop, .post, .postprofile").length > 0) {
             obs.disconnect();
-            console.log("[EcoV2][DOM] Nouveau post → màj dollars");
             updatePostDollars();
           }
         });
         observer.observe(document.body, { childList: true, subtree: true });
-      } catch (e) { console.warn("[EcoV2] échec observation DOM", e); }
+      } catch (e) { warn("échec observation DOM", e); }
 
     } catch (e) {
       err("ecoCheckPostGain", e);
@@ -501,42 +433,38 @@ function getWordCountBonus(words) {
   // --- POST-DELAY (après redirection Forumactif) ---
   window.addEventListener("load", () => {
     setTimeout(async () => {
-      const s = sessionStorage.getItem("ecoJustPosted");
+      const s = sessionStorage.getItem(CLES.JUST_POSTED);
       if (!s) return;
       const data = JSON.parse(s);
       const age = Date.now() - data.t;
-      if (age > 30000) return sessionStorage.removeItem("ecoJustPosted");
+      if (age > G.DELAIS.AGE_MAX_MS) { try { sessionStorage.removeItem(CLES.JUST_POSTED); } catch (e) {} return; }
       await ecoCheckPostGain(data);
-      sessionStorage.removeItem("ecoJustPosted");
-    }, 3500);
+      try { sessionStorage.removeItem(CLES.JUST_POSTED); } catch (e) {}
+    }, G.DELAIS.VERIF_MS);
   });
 
-  // ---------- FALLBACK GLOBAL (intercepte TOUS les posts avant envoi) ----------
+  // ---------- FALLBACK GLOBAL (intercepte tout submit vers /post) ----------
   document.addEventListener("submit", e => {
     try {
       const form = e.target;
       if (!form || !form.action) return;
-      if (!form.action.includes("/post")) return; // seulement les formulaires de post Forumactif
+      if (!form.action.includes("/post")) return;   // seulement les formulaires de post FA
 
-      // Détecter le mode depuis l'URL ou un input caché
       const urlObj = new URL(form.action, location.origin);
       const mode = (urlObj.searchParams.get("mode") || form.querySelector('input[name="mode"]')?.value || "").toLowerCase();
 
-      // ❌ Ignorer édition / suppression
+      // Ignorer édition / suppression
       if (mode === "editpost" || mode === "delete") {
-        sessionStorage.removeItem("ecoJustPosted");
-        console.log("[EcoV2][GLOBAL-FALLBACK] submit ignoré (", mode, ") — aucun gain.");
+        try { sessionStorage.removeItem(CLES.JUST_POSTED); } catch (e) {}
         return;
       }
 
       const isNewTopic = !!form.querySelector("input[name='subject']");
       let fid = form.querySelector("input[name='f']")?.value || location.pathname;
 
-      const data = { t: Date.now(), newTopic: isNewTopic, fid, mode };
-      sessionStorage.setItem("ecoJustPosted", JSON.stringify(data));
-      console.log("[EcoV2][GLOBAL-FALLBACK] 💾 Post intercepté juste avant envoi :", data);
-    } catch (err) {
-      console.error("[EcoV2][GLOBAL-FALLBACK] erreur interception submit", err);
+      enregistrerPost({ t: Date.now(), newTopic: isNewTopic, fid, mode });
+    } catch (erreur) {
+      err("interception submit", erreur);
     }
   }, true);
 
