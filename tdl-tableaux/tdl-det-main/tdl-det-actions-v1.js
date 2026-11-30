@@ -286,7 +286,7 @@ function cloreNego(m){
       patch(m,{prixFinal:px,statut:"close",demandeValidation:false,clos:m.clos});
       R.toast(T.toast.negoClose);
     }
-    rafraichir();
+    window.TDLD_CHG.rafraichir();
   }).catch(function(e){
     if(D.estDeja(e)){m.verse=true;R.toast(T.toast.negoDejaClose);R.renderAll();return;}
     if(e&&e.message==="FONDS"){R.toast(T.toast.fondsLimites);R.renderAll();return;}
@@ -334,7 +334,7 @@ function cloreService(m){
       if(m.demandeur)N.a(m.demandeur,CFG.NOTIFS.serviceFini,{titre:m.titre},"fin"+m.id);
     });
     R.toast(T.toast.serviceClos+" "+D.money(total)+T.toast.verses);
-    rafraichir();
+    window.TDLD_CHG.rafraichir();
   }).catch(function(e){
     if(D.estDeja(e)){m.primeVersee=true;R.toast(T.toast.primeDejaVerse);R.renderAll();return;}
     if(e&&e.message==="CAG"){R.toast(T.toast.cagnotteInsuffisante+D.money(pot)+T.toast.necessaires);R.renderAll();return;}
@@ -358,7 +358,7 @@ function finaliser(m){
   m.statut="close";m.demandeValidation=false;m.clos=new Date().toISOString();
   patch(m,{statut:"close",demandeValidation:false,clos:m.clos});
   notif(function(N){if(m.dette&&m.dette.pseudo)N.a(m.dette.pseudo,CFG.NOTIFS.dossierClos,{},"clos"+m.id);});
-  R.toast(T.toast.dossierClos);rafraichir();
+  R.toast(T.toast.dossierClos);window.TDLD_CHG.rafraichir();
 }
 function classer(m){
   if(m.origine==="boutique"){R.toast(T.toast.pasClassable);return;}
