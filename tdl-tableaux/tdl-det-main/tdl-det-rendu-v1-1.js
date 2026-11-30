@@ -76,6 +76,7 @@ R.renderStatutFilters=function(){
 };
 
 /* ===================== SCÈNE ===================== */
+var _lastSel=null;
 R.renderStage=function(){
   var el=$("#tdld-stage");if(!el)return;
   var pl=el.querySelector(".tdlm-dlist-rows"),scl=pl?pl.scrollTop:0;
