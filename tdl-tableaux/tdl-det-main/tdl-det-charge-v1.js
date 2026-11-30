@@ -206,7 +206,7 @@ function initApp(){
   var neuf=R.$("#tdld-new");
   if(neuf)neuf.onclick=function(){S.creation=true;S.drawer=null;S.inline=null;R.renderStage();};
   whenEco(function(){
-    window.TDLBase.surEchec(majBandeau);
+    window.TDLBase.surEchec(ACT.majBandeau);
     window.TDLBase.avatars(function(){if(!S.drawer&&!S.inline&&!S.creation)R.renderAll();});
     startAutoRefresh();
     loadData();
