@@ -61,7 +61,7 @@ R.renderStatutFilters=function(){
   Object.keys(CFG.STATUTS).forEach(function(id){chips.push({id:id,label:CFG.STATUTS[id].label,c:CFG.STATUTS[id].c});});
   var html=chips.map(function(s){
     var n=s.id==="tous"?vis.length:vis.filter(function(m){return m.statut===s.id;}).length;
-    return '<button class="tdlm-stf" data-st="'+s.id+'" aria-pressed="'+(s.id===S.statut)+'" style="--sc:'+s.c+'"><span class="tdlm-fdot"></span>'+D.esc(s.label)+' <b>'+n+'</b></button>';
+    return '<button class="tdlm-stf" data-st="'+s.id+'" aria-pressed="'+(s.id===S.statut)+'" style="--sc:'+s.c+'">'+D.esc(s.label)+' <b>'+n+'</b></button>';
   }).join("");
   if(D.isStaff()||D.estMain(D.myPseudo())){
     var nd=vis.filter(R.aTraiter).length;
